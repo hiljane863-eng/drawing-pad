@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>画板 · 随手画</title>
+<style>
+  :root {
+    --bg: #1f2430;
+    --panel: #2a3040;
+    --fg: #e8ecf5;
+    --accent: #5b8cff;
+    --accent2: #ff6b9d;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    background: var(--panel);
+    border-bottom: 1px solid #00000055;
+    box-shadow: 0 2px 8px #00000044;
+    z-index: 10;
+  }
+  .title { font-weight: 700; font-size: 15px; margin-right: 4px; white-space: nowrap; }
+  .title span { color: var(--accent2); }
+  .sep { width: 1px; height: 26px; background: #ffffff22; margin: 0 2px; }
+  .btn {
+    border: none;
+    background: #39415a;
+    color: var(--fg);
+    padding: 7px 14px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 13px;
+    white-space: nowrap;
+    transition: background .15s, transform .05s;
+  }
+  .btn:hover { background: #48537a; }
+  .btn:active { transform: scale(.96); }
+  .btn.active { background: var(--accent); color: #fff; }
+  .btn.danger.active { background: var(--accent2); color: #fff; }
+  .swatch {
+    width: 26px; height: 26px;
+    border-radius: 50%;
+    border: 2px solid #ffffff33;
+    cursor: pointer;
+    transition: transform .1s, border-color .1s;
+    flex: none;
+  }
+  .swatch:hover { transform: scale(1.12); }
+  .swatch.active { border-color: #fff; transform: scale(1.18); box-shadow: 0 0 8px #ffffffaa; }
+  .slider-box { display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
+  input[type=range] { width: 90px; accent-color: var(--accent); }
+  input[type=color] {
+    width: 34px; height: 26px;
+    border: none; border-radius: 6px;
+    background: none; cursor: pointer; padding: 0;
+  }
+  .hint { font-size: 11px; color: #9aa3c0; margin-left: auto; white-space: nowrap; }
+  main { flex: 1; display: flex; align-items: center; justify-content: center; padding: 10px; min-height: 0; }
+  canvas {
+    background: #ffffff;
+    border-radius: 10px;
+    box-shadow: 0 8px 30px #00000066;
+    cursor: crosshair;
+    max-width: 100%;
+    max-height: 100%;
+  }
+  @media (max-width: 640px) {
+    .hint { display: none; }
+    .swatch { width: 22px; height: 22px; }
+    .btn { padding: 6px 10px; font-size: 12px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="title">🎨 画板<span>·随手画</span></div>
+  <div class="sep"></div>
+  <button class="btn" id="btn-brush" title="画笔">✏️ 画笔</button>
+  <button class="btn danger" id="btn-eraser" title="橡皮擦">🧽 橡皮</button>
+  <div class="sep"></div>
+  <div class="slider-box">粗细
+    <input type="range" id="size" min="1" max="60" value="6">
+    <span id="size-label">6</span>
+  </div>
+  <div class="sep"></div>
+  <div id="palette" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;"></div>
+  <input type="color" id="picker" value="#5b8cff" title="自定义颜色">
+  <div class="sep"></div>
+  <button class="btn" id="btn-undo" title="撤销 (Ctrl+Z)">↩️ 撤销</button>
+  <button class="btn" id="btn-redo" title="重做 (Ctrl+Y)">↪️ 重做</button>
+  <button class="btn" id="btn-clear" title="清空画布">🗑️ 清空</button>
+  <button class="btn" id="btn-save" title="保存为 PNG">💾 保存</button>
+  <div class="hint">Ctrl+Z 撤销 · Ctrl+Y 重做 · 支持鼠标 / 触屏 / 手写笔</div>
+</header>
+<main>
+  <canvas id="cv"></canvas>
+</main>
+
+<script>
+(function () {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const sizeInput = document.getElementById('size');
+  const sizeLabel = document.getElementById('size-label');
+  const picker = document.getElementById('picker');
+  const paletteEl = document.getElementById('palette');
+  const btnBrush = document.getElementById('btn-brush');
+  const btnEraser = document.getElementById('btn-eraser');
+  const btnUndo = document.getElementById('btn-undo');
+  const btnRedo = document.getElementById('btn-redo');
+  const btnClear = document.getElementById('btn-clear');
+  const btnSave = document.getElementById('btn-save');
+
+  // ---- 画布尺寸：铺满可用区域，按设备像素比保证清晰 ----
+  const dpr = Math.max(window.devicePixelRatio || 1, 1);
+  function resize() {
+    const main = cv.parentElement;
+    const w = Math.max(300, Math.floor((main.clientWidth - 4) * dpr));
+    const h = Math.max(200, Math.floor((main.clientHeight - 4) * dpr));
+    const old = cv.toDataURL('image/png');
+    cv.width = w; cv.height = h;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    if (old) {
+      const img = new Image();
+      img.onload = () => ctx.drawImage(img, 0, 0, w, h);
+      img.src = old;
+    }
+    pushHistory();
+  }
+  window.addEventListener('resize', resize);
+
+  // ---- 颜色 ----
+  const palette = ['#1f1f1f','#ffffff','#e74c3c','#e67e22','#f1c40f','#2ecc71',
+                   '#1abc9c','#3498db','#5b8cff','#9b59b6','#ff6b9d','#a0522d'];
+  let currentColor = '#5b8cff';
+  palette.forEach(c => {
+    const s = document.createElement('div');
+    s.className = 'swatch';
+    s.style.background = c;
+    s.title = c;
+    s.addEventListener('click', () => { setColor(c); });
+    paletteEl.appendChild(s);
+  });
+  const swatches = [...paletteEl.children];
+  function setColor(c) {
+    currentColor = c;
+    picker.value = c;
+    swatches.forEach(s => s.classList.toggle('active', s.style.background.toLowerCase() === c.toLowerCase()));
+  }
+  picker.addEventListener('input', () => setColor(picker.value));
+  setColor(currentColor);
+
+  // ---- 模式与画笔 ----
+  let mode = 'brush';
+  function setMode(m) {
+    mode = m;
+    btnBrush.classList.toggle('active', m === 'brush');
+    btnEraser.classList.toggle('active', m === 'eraser');
+    cv.style.cursor = m === 'eraser' ? 'cell' : 'crosshair';
+  }
+  btnBrush.addEventListener('click', () => setMode('brush'));
+  btnEraser.addEventListener('click', () => setMode('eraser'));
+  sizeInput.addEventListener('input', () => { sizeLabel.textContent = sizeInput.value; });
+  setMode('brush');
+
+  // ---- 绘制 ----
+  let drawing = false;
+  let last = null;
+
+  function point(e) {
+    const r = cv.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * dpr, y: (e.clientY - r.top) * dpr };
+  }
+  function line(a, b) {
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = +sizeInput.value * dpr;
+    ctx.strokeStyle = mode === 'eraser' ? '#ffffff' : currentColor;
+    ctx.stroke();
+  }
+  cv.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    cv.setPointerCapture(e.pointerId);
+    drawing = true;
+    last = point(e);
+    line(last, last);
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!drawing) return;
+    const p = point(e);
+    line(last, p);
+    last = p;
+  });
+  const stop = () => { if (drawing) { drawing = false; last = null; pushHistory(); } };
+  cv.addEventListener('pointerup', stop);
+  cv.addEventListener('pointercancel', stop);
+  cv.addEventListener('pointerleave', () => { if (drawing) stop(); });
+
+  // ---- 撤销 / 重做 ----
+  const MAX_HISTORY = 50;
+  let history = [];
+  let historyIndex = -1;
+  function pushHistory() {
+    history = history.slice(0, historyIndex + 1);
+    history.push(cv.toDataURL('image/png'));
+    if (history.length > MAX_HISTORY) history.shift();
+    historyIndex = history.length - 1;
+    updateUndoBtns();
+  }
+  function applyHistory(i) {
+    const img = new Image();
+    img.onload = () => {
+      ctx.clearRect(0, 0, cv.width, cv.height);
+      ctx.drawImage(img, 0, 0);
+      updateUndoBtns();
+    };
+    img.src = history[i];
+  }
+  function updateUndoBtns() {
+    btnUndo.disabled = historyIndex <= 0;
+    btnRedo.disabled = historyIndex >= history.length - 1;
+    btnUndo.style.opacity = btnUndo.disabled ? .4 : 1;
+    btnRedo.style.opacity = btnRedo.disabled ? .4 : 1;
+  }
+  btnUndo.addEventListener('click', () => { if (historyIndex > 0) applyHistory(--historyIndex); });
+  btnRedo.addEventListener('click', () => { if (historyIndex < history.length - 1) applyHistory(++historyIndex); });
+  document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); btnUndo.click(); }
+    if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); btnRedo.click(); }
+  });
+
+  // ---- 清空 ----
+  btnClear.addEventListener('click', () => {
+    if (!confirm('确定要清空画布吗？')) return;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    pushHistory();
+  });
+
+  // ---- 保存 PNG ----
+  btnSave.addEventListener('click', () => {
+    const a = document.createElement('a');
+    const now = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    a.download = '画作_' + now.getFullYear() + pad(now.getMonth()+1) + pad(now.getDate()) + '_' + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds()) + '.png';
+    a.href = cv.toDataURL('image/png');
+    a.click();
+  });
+
+  resize();
+  updateUndoBtns();
+})();
+</script>
+</body>
+</html>
